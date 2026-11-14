@@ -41,7 +41,7 @@ CARTRIDGE_RE = re.compile(r"\b(?:toner|ink)\s+cartridges?\b", re.I)
 
 PRINTER_KEYS = ["compatible_printer_collections"] + [f"compatible_printer_collections_{i}" for i in range(2, 9)]
 COLUMNS = [
-    "id", "title", "description", "link", "image_link", "availability", "price", "sale_price", "brand", "color", "mpn", "gtin",
+    "id", "title", "description", "link", "image_link", "additional_image_link", "availability", "price", "sale_price", "brand", "color", "mpn", "gtin",
     "identifier_exists", "condition", "is_bundle", "item_group_id", "google_product_category", "product_type",
     "custom_label_0", "custom_label_1", "custom_label_2", "product_highlight",
 ]
@@ -138,6 +138,7 @@ def products_query(pub_id):
         '{ products(query: "status:active") { edges { node { id title handle vendor productType tags description '
         f'publishedOnPublication(publicationId: "{pub_id}") '
         "featuredMedia { preview { image { url } } } "
+        "media(first: 10) { edges { node { ... on MediaImage { image { url } } } } } "
         'mpn: metafield(namespace: "custom", key: "mpn") { value } '
         'feed_title: metafield(namespace: "custom", key: "feed_title") { value } '
         'consumable_type: metafield(namespace: "custom", key: "consumable_type") { value } '
@@ -308,9 +309,14 @@ def build_rows(product_lines, collection_lines):
         for c in collection_lines if c.get("publishedOnPublication")
     }
     variants = {}
+    extra_images = {}          # product gid -> picture URLs (the box-back image etc.), sent as additional_image_link
     products = []
     for line in product_lines:
-        if "__parentId" in line:
+        if "__parentId" in line and "image" in line:
+            url = (line.get("image") or {}).get("url")
+            if url:
+                extra_images.setdefault(line["__parentId"], []).append(url)
+        elif "__parentId" in line and "ProductVariant" in (line.get("id") or ""):
             variants.setdefault(line["__parentId"], []).append(line)
         else:
             products.append(line)
@@ -405,6 +411,7 @@ def build_rows(product_lines, collection_lines):
             on_sale = compare_at > current
             common = {
                 "image_link": image["url"],
+                "additional_image_link": ",".join([u for u in extra_images.get(p["id"], []) if u != image["url"]][:10]),
                 "availability": "in stock" if in_stock else "out of stock",
                 "price": f"{(compare_at if on_sale else current):.2f} {CURRENCY}",
                 "sale_price": f"{current:.2f} {CURRENCY}" if on_sale else "",
