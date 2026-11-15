@@ -411,7 +411,7 @@ def build_rows(product_lines, collection_lines):
             on_sale = compare_at > current
             common = {
                 "image_link": image["url"],
-                "additional_image_link": ",".join([u for u in extra_images.get(p["id"], []) if u != image["url"]][:10]),
+                "additional_image_link": ",".join([u for u in extra_images.get(p["id"], []) if u != image["url"] and "myinktoner-quality-" not in u][:10]),   # skip the shared quality badge (site only, not for Google)
                 "availability": "in stock" if in_stock else "out of stock",
                 "price": f"{(compare_at if on_sale else current):.2f} {CURRENCY}",
                 "sale_price": f"{current:.2f} {CURRENCY}" if on_sale else "",
