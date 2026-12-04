@@ -29,7 +29,9 @@ jobs:
           SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
           SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
           # "no" = one row per product only (Merchant Center review, 21 Oct 2026). "yes" = also the printer rows.
-          INCLUDE_PRINTER_ROWS: "no"
+          INCLUDE_PRINTER_ROWS: "yes"
+          # Printer rows added gradually: step 1 (4 Dec 2026) = up to 3 printers per product; step 2 = 6; 0 = all printers.
+          MAX_PRINTERS_PER_PRODUCT: "3"
         run: python build_feed.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
