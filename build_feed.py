@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Builds a Google Merchant Center feed from Shopify: one row per product plus one row per compatible printer."""
 import csv
+import gzip
+import shutil
 import html
 import json
 import os
@@ -508,6 +510,9 @@ def write_outputs(rows, stats):
         f.write("\t".join(COLUMNS) + "\n")
         for r in rows:
             f.write("\t".join(r.get(c, "") if c == "product_highlight" else clean(r.get(c, "")) for c in COLUMNS) + "\n")
+    # Zipped copy for Merchant Center (Google and Microsoft unzip .gz themselves); keeps the file far below GitHub's size limits.
+    with open(os.path.join(OUT_DIR, "feed.txt"), "rb") as src, gzip.GzipFile(os.path.join(OUT_DIR, "feed.txt.gz"), "wb", compresslevel=9, mtime=0) as dst:
+        shutil.copyfileobj(src, dst)
     with open(os.path.join(OUT_DIR, "feed.csv"), "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
         writer.writeheader()
@@ -550,7 +555,7 @@ def write_outputs(rows, stats):
             f"<p>{len(rows)} rows ({stats['products']} products, {stats['printer_rows']} printer rows). All checks passed.</p>"
             + ("" if INCLUDE_PRINTER_ROWS else "<p>Printer rows are switched off for now (INCLUDE_PRINTER_ROWS in feed.yml).</p>")
             + f"<p>Special prices sent to Google (as sale_price): <b>{stats['on_sale']}</b> products.</p>"
-            '<p><a href="feed.txt">feed.txt</a> (for Merchant Center) &middot; <a href="feed.csv">feed.csv</a> (open in Excel)</p>'
+            '<p><a href="feed.txt.gz">feed.txt.gz</a> (zipped, for Merchant Center) &middot; <a href="feed.txt">feed.txt</a> &middot; <a href="feed.csv">feed.csv</a> (open in Excel)</p>'
             f"{attention}"
             "<h2>Run an update now</h2>"
             "<ol><li>Click <b>Run an update</b> below.</li>"
