@@ -178,6 +178,29 @@ MULTIPACK_RE = re.compile(r"\bMulti-?\s?pack\b", re.I)
 CODE_LIST_RE = re.compile(r"\(([^()]*/[^()]*)\)\s*$")
 
 
+SET_SIZE_RE = re.compile(r"\b(\d{1,2})\s+(?:Colou?r\s+)?(?=(?:Ink|Toner)\b)(.*?)\bSet\b", re.I)
+CARTRIDGE_RE = re.compile(r"\s*\bCartridges?\b", re.I)
+
+
+def _squash(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def set_size(text):
+    """'6 Colour Ink Cartridge Set' -> 'Ink Cartridge 6-Set'."""
+    return _squash(SET_SIZE_RE.sub(lambda m: f"{m.group(2)}{m.group(1)}-Set", text))
+
+
+# Trimming steps, used one at a time only while a title is over 150 characters.
+TRIM_STEPS = (
+    lambda s: _squash(CMYK_RE.sub("4 Colour", s)),   # 1. CMYK 4 Colour -> 4 Colour
+    lambda s: _squash(CAPACITY_RE.sub("", s)),       # 2. drop High Capacity
+    lambda s: _squash(MULTIPACK_RE.sub("Set", s)),   # 3. Multipack -> Set
+    set_size,                                        # 3.1 '4 Colour ... Set' -> '4-Set'
+    lambda s: _squash(CARTRIDGE_RE.sub("", s)),      # 3.2 drop the word Cartridge
+)
+
+
 def abbreviate_code(code, previous):
     common = 0
     while common < min(len(code), len(previous)) and code[common] == previous[common]:
@@ -186,13 +209,13 @@ def abbreviate_code(code, previous):
 
 
 def shorten_own_title(title, limit=150):
-    """A product's own title within 150 chars (Google's limit): drop 'CMYK 4 Colour' / 'High Capacity', say 'Set' for
+    """A product's own title within 150 chars (Google's limit): shorten 'CMYK 4 Colour' to '4 Colour', drop 'High Capacity', say 'Set' for
     'Multipack', then shorten the codes in brackets (C13T543100/ C13T543200 -> C13T543100/ 200). Only if that is still
     too long is it cut, at a word boundary. The title in Shopify is never changed."""
     if len(title) <= limit:
         return title
-    for pattern, replacement in ((CMYK_RE, ""), (CAPACITY_RE, ""), (MULTIPACK_RE, "Set")):
-        title = re.sub(r"\s+", " ", pattern.sub(replacement, title)).strip()
+    for step in TRIM_STEPS:
+        title = step(title)
         if len(title) <= limit:
             return title
     match = CODE_LIST_RE.search(title)
@@ -219,8 +242,8 @@ def shorten_printer_title(title, printer, brand):
         printer = printer[len(brand):].strip()
         if fits(title, printer):
             return f"{title} for {printer}"
-    for pattern, replacement in ((CMYK_RE, ""), (CAPACITY_RE, ""), (MULTIPACK_RE, "Set")):
-        title = re.sub(r"\s+", " ", pattern.sub(replacement, title)).strip()
+    for step in TRIM_STEPS:
+        title = step(title)
         if fits(title, printer):
             return f"{title} for {printer}"
     match = CODE_LIST_RE.search(title)
@@ -233,6 +256,69 @@ def shorten_printer_title(title, printer, brand):
             candidate = f"{head}({'/ '.join(codes)})"
             if fits(candidate, printer):
                 return f"{candidate} for {printer}"
+    return None
+
+
+# Printer rows: printer first, e.g. 'Compatible OKI B4131 Black Drum Unit (1283601)' (live 5 Dec 2026).
+def split_title(title, brand):
+    """'Compatible OKI 44917607 Black Toner Cartridge (X)' -> ('Compatible OKI', '44917607', 'Black Toner Cartridge', 'X')"""
+    m = re.match(r"^(Compatible|Remanufactured)\s+(.*)$", title)
+    if not m or not brand or not m.group(2).casefold().startswith(brand.casefold() + " "):
+        return None
+    prefix = f"{m.group(1)} {m.group(2)[:len(brand)]}"
+    rest = m.group(2)[len(brand):].strip()
+    alt = ""
+    b = re.search(r"\s*\(([^()]*)\)\s*$", rest)
+    if b:
+        alt, rest = b.group(1).strip(), rest[:b.start()].strip()
+    toks = rest.split(" ")
+    code = []
+    while toks and toks[0] in ("Type", "Series") and len(toks) > 1 and re.search(r"\d", toks[1]):
+        code.append(toks.pop(0))
+    while toks and (re.search(r"\d", toks[0]) or "/" in toks[0] or (not code and re.fullmatch(r"[A-Z]{5}", toks[0]) and toks[0] not in ("CMYK",))):
+        # a small number before a word ("T0487 6 Colour", "PFI-102 6 Ink") is the set size, not part of the code
+        if code and re.fullmatch(r"\d{1,2}", toks[0]) and len(toks) > 1 and not re.search(r"\d", toks[1]):
+            break
+        code.append(toks.pop(0))
+    if not code or not toks:
+        return None
+    return prefix, " ".join(code), " ".join(toks), alt
+
+def assemble(prefix, printer, words, code, alt):
+    capacity = CAPACITY_RE.search(words)  # capacity matters least, so it goes last, just before the codes
+    if capacity:
+        words = re.sub(r"\s+", " ", f"{words[:capacity.start()]} {words[capacity.end():]}").strip() + " " + capacity.group(0)
+    codes = code if not alt else (f"{code}/ {alt}" if "/" not in alt else alt if code.replace(" ", "") in alt.replace(" ", "") else f"{code}: {alt}")
+    return re.sub(r"\s+", " ", f"{prefix} {printer} {words} ({codes})").strip()
+
+def printer_first_title(title, printer, brand):
+    """Printer-first title within 150 chars, same trimming steps as today; falls back to today's '<title> for <printer>'."""
+    parts = split_title(title, brand)
+    short = printer[len(brand):].strip() if brand and printer.casefold().startswith(brand.casefold() + " ") else None
+    if not parts or not short:
+        return shorten_printer_title(title, printer, brand)
+    prefix, code, words, alt = parts
+    t = assemble(prefix, short, words, code, alt)
+    if len(t) <= 150:
+        return t
+    for step in TRIM_STEPS:
+        words = step(words)
+        t = assemble(prefix, short, words, code, alt)
+        if len(t) <= 150:
+            return t
+    m = CODE_LIST_RE.search(t)
+    if m:
+        head = t[:m.start()]
+        original = [c.strip() for c in m.group(1).split("/")]
+        codes = list(original)
+        for i in range(len(codes) - 1, 0, -1):
+            codes[i] = abbreviate_code(original[i], original[i - 1])
+            cand = f"{head}({'/ '.join(codes)})"
+            if len(cand) <= 150:
+                return cand
+    old = shorten_printer_title(title, printer, brand)
+    if old:
+        return old
     return None
 
 
@@ -438,7 +524,7 @@ def build_rows(product_lines, collection_lines):
             stats["products"] += 1
             stats["on_sale"] += 1 if on_sale else 0
             for name, handle, coll_id in (printers if INCLUDE_PRINTER_ROWS else []):
-                ptitle = shorten_printer_title(title, name, cartridge_brand)
+                ptitle = printer_first_title(title, name, cartridge_brand)
                 if not ptitle:
                     stats["skipped_long_title"] += 1
                     stats["long_titles"].append({"sku": sku, "product": title, "printer": name, "characters": len(f"{title} for {name}"), "action": "printer row left out"})
